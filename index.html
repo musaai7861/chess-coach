@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en" data-pc="classic"><head><meta charset="utf-8">
+<title>Chess coach</title>
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito+Sans:wght@400;600;700;800;900&display=swap">
+<link rel="stylesheet" href="lib/chessground.base.css"><link rel="stylesheet" href="lib/pieces/classic.css">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<nav id="nav" aria-label="Main"></nav>
+<main id="main">
+ <section id="stage" aria-label="Chess board">
+  <div class="player" id="top"></div>
+  <div id="boardrow"><div id="evalbar" aria-hidden="true"><i></i><b></b></div><div id="boardbox"><div id="board"></div><div id="promo" hidden></div></div></div>
+  <div class="player" id="bot"></div>
+ </section>
+ <aside id="panel">
+  <header id="phead"></header>
+  <div id="coach" hidden><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M12 20 8 6l14 7h20l14-7-4 14v20c0 12-9 20-20 20S12 52 12 40z" fill="#8a5a34"/><path d="M20 42c0-8 6-12 12-12s12 4 12 12-5 14-12 14-12-6-12-14z" fill="#e9cfa6"/><circle cx="22" cy="26" r="10" fill="#fff" stroke="#2b2a27" stroke-width="3"/><circle cx="42" cy="26" r="10" fill="#fff" stroke="#2b2a27" stroke-width="3"/><circle cx="24" cy="27" r="4.5" fill="#2b2a27"/><circle cx="40" cy="27" r="4.5" fill="#2b2a27"/><path d="m32 30 5 6-5 6-5-6z" fill="#f0a02c"/></svg><div id="bubble" aria-live="polite"></div></div>
+  <div id="body"></div>
+  <div id="acts"></div>
+  <div id="ctl"></div>
+ </aside>
+</main>
+<script type="module" src="app.js"></script>
+</body></html>
