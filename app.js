@@ -131,6 +131,7 @@ async function grade(fen,u,h){
 const engineFail=()=>say("Stockfish couldn't start in this browser, so I can't check moves right now. The openings and lessons still work.");
 // ---------- pages ----------
 const mini=(fen,o='white')=>{ let c=[]; fen.split(' ')[0].split('/').forEach((r,y)=>{ let x=0; for(const ch of r){ if(/\d/.test(ch)) for(let i=0;i<+ch;i++) c.push([x++,y,'']); else c.push([x++,y,(ch<'a'?'w':'b')+ch.toLowerCase()]); } }); if(o==='black') c.reverse(); return `<span class="mini" aria-hidden="true">${c.map(([x,y,p])=>`<i class="${(x+y)%2?'d':'l'}${p?' p-'+p:''}"></i>`).join('')}</span>`; };
+const firstLen=c=>c.first.replace(/\d+\./g,'').trim().split(/\s+/).length;
 const firstFen=c=>{ const g=new Chess(); for(const s of c.first.replace(/\d+\./g,'').trim().split(/\s+/)) g.move(s); return g.fen(); };
 function head(t,sub,back){ $('phead').innerHTML=`${back?`<button class="ic" id="bk" aria-label="Back">${IC.back}</button>`:''}<h1>${esc(t)}${sub?`<small>${esc(sub)}</small>`:''}</h1><button class="ic" id="st" title="Board, pieces and settings" aria-label="Board, pieces and settings">${IC.gear}</button>`; if(back) $('bk').onclick=back; $('st').onclick=settings; }
 function reset(o,playing=false){ token++; demo=null; drop(); extra=[]; spots=[]; $('promo').hidden=true; G={nodes:[{fen:START}],at:0,side:'w',mode:'idle',...o}; ori=G.side==='w'?'white':'black'; document.body.classList.toggle('playing',playing); $('coach').hidden=true; $('acts').innerHTML=''; $('ctl').innerHTML=''; $('body').innerHTML=''; bar({cp:20},'w'); drawBoard(); scrollTo(0,0); }
@@ -149,39 +150,55 @@ function settings(){
   d.onchange=e=>{ if(e.target.type==='checkbox'){ S.set[e.target.id.slice(4)]=e.target.checked; save(); bar(null); } };
 }
 // ---------- challenges ----------
-const LV=['Easy','Medium','Hard'], LVT=['Moves from the lines you learned, in any order','Find the right move when the game leaves the lines, and in real games','Tougher real games and hidden tactics'];
-const ckey=x=>hash(x.p.replace(/ /g,'')), solved=(c,lv)=>CHALLENGES[c.id][lv].filter(x=>S.ch[c.id+ckey(x)]).length, lvDone=(c,lv)=>solved(c,lv)===CHALLENGES[c.id][lv].length;
-const linesDone=c=>c.lines.every((_,i)=>S.lines[c.id+'/'+i]?.learn||S.lines[c.id+'/'+i]?.best), open=(c,lv)=>lv?open(c,lv-1)&&lvDone(c,lv-1):linesDone(c);
-function mastery(c){ const a=c.lines.filter((_,i)=>S.lines[c.id+'/'+i]?.best).length+[0,1,2].reduce((n,lv)=>n+solved(c,lv),0), b=c.lines.length+CHALLENGES[c.id].flat().length; return Math.floor(100*a/b); }
+const LV=['Easy','Medium','Hard'];
+const ckey=x=>hash(x.p.replace(/ /g,''));
+// every line gets its own puzzles: two moves from the line itself, then the challenges that share the most moves with it, easy to hard
+const SETSP=new Map();
+function puzzles(c,li){
+  if(!SETSP.has(c.id)){
+    const P=c.lines.map(l=>{ const g=new Chess(); return parseLine(c,l).map(m=>({...m,u:uci(g.move(m.san))})); }), out=P.map(()=>[]), all=CHALLENGES[c.id].flatMap((A,lv)=>A.map(x=>({...x,lv})));
+    const near=all.map(x=>{ const p=x.p.split(' '), n=P.map(q=>{ let i=0; while(i<p.length&&p[i]===q[i]?.u) i++; return i; }), top=Math.max(...n); return [x,n.flatMap((v,i)=>v===top?[i]:[])]; }).sort((a,b)=>a[1].length-b[1].length);
+    for(const[x,at] of near) out[at.reduce((a,i)=>out[i].length<out[a].length?i:a)].push(x);
+    const used=new Set(all.map(x=>x.p)), from=firstLen(c);
+    P.forEach((q,i)=>{ const own=q.flatMap((m,k)=>k>=from&&(k%2===0)===(c.side==='white')&&m.text?[{s:c.side[0],p:q.slice(0,k).map(y=>y.u).join(' '),a:[m.san],w:m.text,own:1,lv:0}]:[]).filter(x=>!used.has(x.p)); for(const x of new Set([own[Math.floor(own.length/3)],own.at(-1)])) if(x){ used.add(x.p); out[i].push(x); } });
+    SETSP.set(c.id,out.map(A=>A.sort((a,b)=>a.lv-b.lv||(b.own||0)-(a.own||0))));
+  }
+  return SETSP.get(c.id)[li];
+}
+const isSolved=(c,x)=>!!S.ch[c.id+ckey(x)], solved=(c,li)=>puzzles(c,li).filter(x=>isSolved(c,x)).length, setDone=(c,li)=>solved(c,li)===puzzles(c,li).length;
+const learned=(c,li)=>{ const v=S.lines[c.id+'/'+li]; return !!(v?.learn||v?.best); };
+function mastery(c){ let a=0,b=0; c.lines.forEach((_,i)=>{ a+=solved(c,i)+(S.lines[c.id+'/'+i]?.best?1:0); b+=puzzles(c,i).length+1; }); return Math.floor(100*a/b); }
 const pbar=(t,p)=>`<div class="pb"><b>${t}</b><span><i style="width:${p}%"></i></span></div>`;
-const challengeCards=c=>`<h2>Challenges</h2><p class="note">Find the right move, as White and as Black. Solve them all and play every line from memory to master this opening.</p>`+LV.map((n,lv)=>{ const ok=open(c,lv); return `<button class="card t" data-lv="${lv}" ${ok?'':'disabled'}><span><b>${n}</b><small>${ok?LVT[lv]:lv?`Finish ${LV[lv-1]} first`:'Learn every line above first'}</small></span><span class="done">${lvDone(c,lv)?'Done':`${solved(c,lv)}/${CHALLENGES[c.id][lv].length}`}</span></button>`; }).join('');
+const puzzleCards=c=>`<h2>Puzzles</h2><p class="note">Learn a line and its puzzles open. Some are from the line, some are what happens when a player leaves it, and some are from real games. Solve them all and play every line from memory to master this opening.</p>`+c.lines.map((l,i)=>{ const ok=learned(c,i), n=puzzles(c,i).length; return `<button class="card t" data-pz="${i}" ${ok?'':'disabled'}><span><b>${esc(l.name)}</b><small>${ok?`${n} puzzles, easy to hard`:'Learn this line first'}</small></span><span class="done">${setDone(c,i)?'Done':`${solved(c,i)}/${n}`}</span></button>`; }).join('');
 const TH={smotheredMate:['The king is boxed in by its own pieces.','A smothered mate: the king was trapped by its own pieces.'],fork:['Look for one move that attacks two things.','That was a fork: one piece attacked two things at once.'],pin:['Look for a piece that is stuck in front of something bigger.','A pin did the work: a piece could not move without losing something bigger.'],skewer:['Look for two pieces standing on one line.','That was a skewer: the front piece moves and the one behind it falls.'],discoveredAttack:['Move one piece to open a line for another.','A discovered attack: moving one piece opened the line for another.'],discoveredCheck:['Move one piece to open a line for another.','A discovered check: moving one piece opened the line for another.'],trappedPiece:['Is there a piece with nowhere to go?','The piece had no safe square left, so it was trapped.'],intermezzo:['Do you have to take back right away?','An in-between move: something stronger first, and the capture could wait.'],deflection:['Which piece is doing an important job? Pull it away.','That pulled a defender away from its job.'],capturingDefender:['Which piece is holding it all together?','You removed the piece that was guarding everything.'],attraction:['Can you drag a piece onto a bad square?','You dragged a piece onto a bad square.'],clearance:['Can you clear a square or a line?','You cleared the way for another piece.'],sacrifice:['Giving something up can be worth it here.','A sacrifice: you gave something up to win more.'],attackingF2F7:['Look at the weak square next to the king, f2 or f7.','The weak square next to the king (f2 or f7) gave way.'],hangingPiece:['Is anything unprotected?','Something was left unprotected, and you took it.'],exposedKing:["The enemy king isn't safe.",'The king was too exposed.'],kingsideAttack:['Go for the king.','You went straight for the king.'],defensiveMove:["You're under pressure. First ask what the threat is.",'A calm defensive move that kept everything together.'],quietMove:["The best move isn't a check or a capture.",'A quiet move that left nothing to be done.']};
 const theme=x=>Object.keys(TH).find(k=>x.th?.includes(k)), mateN=x=>+(x.th?.find(t=>/^mateIn\d/.test(t))||'').slice(6);
-function challenge(c,lv,queue){
-  const all=CHALLENGES[c.id][lv]; queue=queue||(all.some(x=>!S.ch[c.id+ckey(x)])?all.filter(x=>!S.ch[c.id+ckey(x)]):all.slice()); const x=queue[0], me=colorName(x.s), them=x.s==='w'?'Black':'White';
+function challenge(c,li,queue){
+  const all=puzzles(c,li); queue=queue||(setDone(c,li)?all.slice():all.filter(x=>!isSolved(c,x))); const x=queue[0], me=colorName(x.s), them=x.s==='w'?'Black':'White';
   const g=new Chess(), nodes=[{fen:g.fen()}]; for(const u of x.p.split(' ')){ const m=put(g,u); nodes.push({san:m.san,uci:u,fen:g.fen()}); }
-  const last=nodes.pop(); reset({nodes,side:x.s,mode:'idea'},true); G.at=nodes.length-1; G.lock=true; const g0=G, start=nodes.length+1; let hints=0, missed=false;
-  head(`${LV[lv]} challenges`,c.name,()=>nav('opening-'+c.id)); boot().catch(()=>{});
-  const prog=()=>{ const n=solved(c,lv); return pbar(`Challenge ${Math.min(all.length,lvDone(c,lv)?all.indexOf(x)+1:n+(G.done&&!missed?0:1))}/${all.length}`,100*n/all.length); };
+  const last=nodes.pop(); reset({nodes,side:x.s,mode:'idea'},true); G.at=Math.max(0,nodes.length-2); G.lock=true; const g0=G, start=nodes.length+1; let hints=0, missed=false;
+  head(`${LV[x.lv]} puzzle`,`${c.name}: ${c.lines[li].name}`,()=>nav('opening-'+c.id)); boot().catch(()=>{});
+  const prog=()=>{ const n=solved(c,li); return pbar(`Puzzle ${Math.min(all.length,setDone(c,li)?all.indexOf(x)+1:n+(G.done&&!missed?0:1))}/${all.length}`,100*n/all.length); };
   const paint=()=>{ $('body').innerHTML=prog()+'<div id="moves"></div>'; drawMoves(); };
-  const n=mateN(x), q=x.q||(x.th?(n===1?'Checkmate in one move. Can you find it?':n?`You can force checkmate in ${n} moves. Find the first one.`:x.th.includes('defensiveMove')?`${them} just played ${last.san}. How do you handle it?`:`${them} just played ${last.san}. What's the best move?`):`${them} just played ${last.san}. How does ${me} continue in the ${c.name}?`);
-  const ask=()=>{ say(`<div class="tm"><i class="${x.s}"></i>${me} to move</div>${esc(q)}`); acts([['Hint',hint],missed&&['Show the answer',answer]]); };
-  const cont=()=>{ say('<strong>Good. Keep going.</strong> What now?'); acts([['Hint',hint],missed&&['Show the answer',answer]]); };
+  const n=mateN(x), q=x.q||(x.th?(n===1?'Checkmate in one move. Can you find it?':n?`You can force checkmate in ${n} moves. Find the first one.`:x.th.includes('defensiveMove')?'How do you handle it?':"What's the best move?"):x.own?'What does your line play here?':`How does ${me} continue?`);
+  const lastArrow=()=>{ const u=node().uci; extra=u?[[u.slice(0,2),u.slice(2,4),'blue']]:[]; drawBoard(); };
+  const show=(t,b)=>{ lastArrow(); say(`<div class="tm"><i class="${x.s}"></i>${me} to move</div><p>${them} just played <strong>${esc(node().san)}</strong> (blue arrow).</p>${t}`); acts([['Hint',hint],['Replay last move',replay],missed&&['Show the answer',answer]]); };
+  const ask=()=>show(esc(q)), cont=()=>show('<strong>Good. Keep going.</strong> What now?');
+  async function replay(){ if(G.lock||demo||G.done) return; go(G.nodes.length-1); G.lock=true; go(G.at-1); await wait(650); if(g0!==G) return; go(G.nodes.length-1); G.lock=false; step()?cont():ask(); }
   const step=()=>G.nodes.length-start, back=()=>{ if(demo) endDemo(); G.lock=false; pop(1); step()?cont():ask(); };
   function hint(){ if(G.done||demo||G.lock) return; go(G.nodes.length-1); const m=new Chess(node().fen).move(x.a[step()]), t=theme(x); if(!hints&&t&&!step()){ hints=1; say(`<strong>Hint.</strong> ${esc(TH[t][0])}`); return; } missed=true; if(hints<2){ hints=2; spots=[m.from]; say(`Look at this ${ {p:'pawn',n:'knight',b:'bishop',r:'rook',q:'queen',k:'king'}[m.piece] }. Press hint again to see the move.`); } else { extra=[[m.from,m.to,'green']]; say(`Play <strong>${esc(m.san)}</strong>.`); } drawBoard(); }
   function answer(){ hints=2; hint(); }
   const why=()=>{ if(x.w) return x.w; const t=theme(x), f=G.nodes[start-1].fen, p=purpose(f,uci(new Chess(f).move(x.a[0]))); return `${n?'Checkmate! ':''}${t?TH[t][1]:n?'':p?`${x.a[0]}: ${p}.`:'That was the best move here.'}`; };
   function done(extraText=''){
-    G.done=true; G.lock=true; beep(660,.12); setTimeout(()=>beep(880,.2),130); if(!missed){ S.ch[c.id+ckey(x)]=1; save(); } drawBoard(); paint();
+    G.done=true; G.lock=true; beep(660,.12); setTimeout(()=>beep(880,.2),130); extra=[]; if(!missed){ S.ch[c.id+ckey(x)]=1; save(); } drawBoard(); paint();
     const rest=queue.slice(1); if(missed) rest.push(x);
     say(`<strong>${missed?'Got there.':'Correct!'}</strong> ${extraText}${esc(why())}${missed?' <br>This one will come back at the end, so you can solve it without help.':''}${x.g?`<br><small>From a <a href="https://lichess.org/${x.g}" target="_blank" rel="noopener">real game</a> between players rated about ${x.e}. Puzzle rating ${x.r}.</small>`:''}`);
-    acts([rest.length?['Next challenge',()=>challenge(c,lv,rest),1]:['Continue',finish,1]]);
+    acts([rest.length?['Next puzzle',()=>challenge(c,li,rest),1]:['Continue',finish,1]]);
   }
   function finish(){
     reset({side:c.side[0]},true); G.nodes=[{fen:firstFen(c)}]; drawBoard(); head(c.name,'',()=>nav('opening-'+c.id)); $('body').innerHTML=pbar(`${mastery(c)}% mastered`,mastery(c)); beep(660,.12); setTimeout(()=>beep(990,.3),130);
-    const mem=c.lines.findIndex((_,i)=>!S.lines[c.id+'/'+i]?.best), m=mastery(c)===100;
-    say(m?`<strong>You've mastered the ${esc(c.name)}!</strong> You know every line and solved every challenge, as White and as Black.`:lv<2?`<strong>${LV[lv]} finished!</strong> ${LV[lv+1]} is open now.`:`<strong>All challenges solved!</strong> Now play the remaining lines from memory to master this opening.`);
-    acts([lv<2?[`Start ${LV[lv+1]}`,()=>challenge(c,lv+1),1]:mem>=0&&['Play a line from memory',()=>drill(c,mem,false),1],['Back to '+c.name,()=>nav('opening-'+c.id),m]]);
+    const best=S.lines[c.id+'/'+li]?.best, nx=nextUp(c), m=mastery(c)===100;
+    say(m?`<strong>You've mastered the ${esc(c.name)}!</strong> You know every line and solved every puzzle, as White and as Black.`:`<strong>All the puzzles for ${esc(c.lines[li].name)} are solved!</strong> ${best?'You know this line well.':'Now play the line from memory, without my arrows.'}`);
+    acts([!best?['Play it from memory',()=>drill(c,li,false),1]:nx&&[nx[0],nx[1],1],['Back to '+c.name,()=>nav('opening-'+c.id),m]]);
   }
   G.onView=()=>{ if(G.done||!tip()||G.lock) return; step()?cont():ask(); };
   G.onMove=async u=>{
@@ -192,15 +209,17 @@ function challenge(c,lv,queue){
     G.lock=true; drawBoard(); acts([]); say(`Let me check ${esc(played.san)}…`); let r=null; try{ r=await grade(fen,u,h); }catch{} if(g0!==G||G.nodes.at(-1)!==played) return;
     if(r&&['best','excellent'].includes(r.cls)&&!n) return done(`${esc(played.san)} is just as strong as ${esc(x.a[k])}. `);
     const fine=r&&['good','book'].includes(r.cls)&&!n; if(!fine) missed=true; beep(150,.18,.2,'sawtooth');
-    if(fine) say(`<strong>${esc(played.san)} is playable,</strong> but there's a better move here. Look again.`);
+    if(fine) say(x.own?`<strong>${esc(played.san)} is playable,</strong> but your line uses a different move. Look again.`:`<strong>${esc(played.san)} is playable,</strong> but there's a better move here. Look again.`);
     else if(!r) say('Not this one. Look again.');
     else if(r.showBest||n) say(`<strong>${esc(played.san)} isn't it.</strong> There's something much stronger.`);
     else { r={...r,text:r.text.replace(/ Better was .*$/,'')}; extra=r.arrows.filter(a=>a[2]==='red'); drawBoard(); sayRes(r); }
     const btns=()=>acts([['Try again',back,1],!fine&&!n&&r?.line&&!r.showBest&&['Show me why',()=>showLine(r.line.fen,r.line.pv,btns,'Watch what happens next.')]]); btns();
   };
-  controls(); paint(); say(`<div class="tm"><i class="${x.s}"></i>${me} to move</div>`);
-  wait(600).then(()=>{ if(g0!==G) return; G.nodes.push(last); G.at=G.nodes.length-1; G.lock=false; moveSound(last.san); drawBoard(); drawMoves(); ask(); look(last.fen).catch(()=>{}); });
+  controls(); paint(); say(`<div class="tm"><i class="${x.s}"></i>${me} to move</div>Watch the last moves.`);
+  (async()=>{ await wait(600); if(g0!==G) return; if(!tip()){ go(G.nodes.length-1); await wait(750); if(g0!==G) return; go(G.nodes.length-1); } G.nodes.push(last); G.at=G.nodes.length-1; G.lock=false; moveSound(last.san); drawMoves(); ask(); look(last.fen).catch(()=>{}); })();
 }
+// what to do next in an opening: learn a line, do its puzzles, play it from memory
+function nextUp(c,skip=-1){ for(let i=0;i<c.lines.length;i++){ if(i===skip) continue; if(!learned(c,i)) return ['Learn the next line',()=>drill(c,i,true)]; if(!setDone(c,i)) return ['Puzzles: '+c.lines[i].name,()=>challenge(c,i)]; if(!S.lines[c.id+'/'+i]?.best) return ['From memory: '+c.lines[i].name,()=>drill(c,i,false)]; } }
 function openings(){
   reset({}); head('Openings','Learn a line, then play it from memory'); const n=due();
   const sec=s=>`<h2>${s==='white'?'Play as White':'Play as Black'}</h2>`+COURSES.filter(c=>c.side===s).map(c=>{ const p=mastery(c); return `<button class="card" data-c="${c.id}">${mini(firstFen(c),c.side)}<span><b>${esc(c.name)}</b><small>${esc(c.sum)}</small></span><span class="done">${p===100?'Mastered':p?p+'%':`<small>${c.level}</small>`}</span></button>`; }).join('');
@@ -209,8 +228,8 @@ function openings(){
 }
 function course(c){
   reset({side:c.side[0]}); G.nodes=[{fen:firstFen(c)}]; drawBoard(); head(c.name,`${c.first}  (${c.side==='white'?'White':'Black'})`,()=>nav('openings'));
-  $('body').innerHTML=`${pbar(`${mastery(c)}% mastered`,mastery(c))}<p>${esc(c.sum)}</p><h2>The plan</h2><ul class="plan">${c.plan.map(p=>`<li>${esc(p)}</li>`).join('')}</ul><h2>Lines</h2>`+c.lines.map((l,i)=>{ const v=S.lines[c.id+'/'+i]||{}; return `<button class="card t" data-l="${i}"><span><b>${esc(l.name)}</b><small>${Math.ceil(l.pgn.replace(/\{[^}]*\}/g,'').trim().split(/\s+/).length/2)} moves</small></span><span class="done">${v.best?'Know it':v.learn?'Learned':''}</span></button>`; }).join('')+challengeCards(c)+`<button class="btn" id="pb" style="width:100%">Play a bot from this opening</button>`;
-  $('body').querySelectorAll('[data-l]').forEach(b=>b.onclick=()=>drill(c,+b.dataset.l,true)); $('pb').onclick=()=>startPlay(c.side[0],firstFen(c),c); $('body').querySelectorAll('[data-lv]').forEach(b=>b.onclick=()=>challenge(c,+b.dataset.lv));
+  $('body').innerHTML=`${pbar(`${mastery(c)}% mastered`,mastery(c))}<p>${esc(c.sum)}</p><h2>The plan</h2><ul class="plan">${c.plan.map(p=>`<li>${esc(p)}</li>`).join('')}</ul><h2>Lines</h2>`+c.lines.map((l,i)=>{ const v=S.lines[c.id+'/'+i]||{}; return `<button class="card t" data-l="${i}"><span><b>${esc(l.name)}</b><small>${Math.ceil(l.pgn.replace(/\{[^}]*\}/g,'').trim().split(/\s+/).length/2)} moves</small></span><span class="done">${v.best?'Know it':v.learn?'Learned':''}</span></button>`; }).join('')+puzzleCards(c)+`<button class="btn" id="pb" style="width:100%">Play a bot from this opening</button>`;
+  $('body').querySelectorAll('[data-l]').forEach(b=>b.onclick=()=>drill(c,+b.dataset.l,true)); $('pb').onclick=()=>startPlay(c.side[0],firstFen(c),c); $('body').querySelectorAll('[data-pz]').forEach(b=>b.onclick=()=>challenge(c,+b.dataset.pz));
 }
 // ---------- learn and practise a line ----------
 function drill(c,li,learn){
@@ -247,9 +266,9 @@ function drill(c,li,learn){
     G.onView=()=>{ if(tip()) return finMsg(); const i=G.at; say(i?`<strong>${esc(node().san)}</strong> ${esc(mv[i-1]?.text||'')}`:'The start.'); }; finMsg(); drawBoard();
   }
   function finMsg(){
-    const clean=!G.miss, nx=li+1<c.lines.length, lv=nx?-1:[0,1,2].find(k=>open(c,k)&&!lvDone(c,k))??-1;
-    say(learn?`<strong>That's the whole line.</strong> ${esc(mv.at(-1).text)}<br>Now play it without my arrows. That is what makes it stick.`:clean?`<strong>Perfect, no mistakes.</strong> I'll bring this line back in a few days so you don't forget it.`:`<strong>Done, with ${G.miss} slip${G.miss>1?'s':''}.</strong> Go again until it feels automatic.`);
-    acts([learn||!clean?['Play it from memory',()=>drill(c,li,false),1]:nx?['Next line',()=>drill(c,li+1,true),1]:lv>=0?['Start the challenges',()=>challenge(c,lv),1]:['Back to '+c.name,()=>nav('opening-'+c.id),1],['Play on against a bot',()=>startPlay(c.side[0],G.nodes[0].fen,c,G.nodes.slice(1).map(n=>n.uci))]]);
+    const clean=!G.miss, pz=!setDone(c,li), nx=nextUp(c,li);
+    say(learn?`<strong>That's the whole line.</strong> ${esc(mv.at(-1).text)}<br>${pz?`Now try ${puzzles(c,li).length-solved(c,li)} puzzles from this line.`:'Now play it without my arrows. That is what makes it stick.'}`:clean?`<strong>Perfect, no mistakes.</strong> I'll bring this line back in a few days so you don't forget it.`:`<strong>Done, with ${G.miss} slip${G.miss>1?'s':''}.</strong> Go again until it feels automatic.`);
+    acts([pz&&(learn||clean)&&['Start the puzzles',()=>challenge(c,li),1],learn||!clean?['Play it from memory',()=>drill(c,li,false),!(pz&&learn)]:!pz&&(nx?[nx[0],nx[1],1]:['Back to '+c.name,()=>nav('opening-'+c.id),1]),['Play on against a bot',()=>startPlay(c.side[0],G.nodes[0].fen,c,G.nodes.slice(1).map(n=>n.uci))]]);
   }
   drawMoves(); ask();
 }
