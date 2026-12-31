@@ -8,7 +8,7 @@ As a whole this site is shared under the GPL-3.0 (see lib/LICENSE-GPL3.txt), exc
 - chess.js (BSD-2-Clause): https://github.com/jhlywa/chess.js
 - Opening names (CC0): https://github.com/lichess-org/chess-openings
 - Puzzles from real games (CC0): https://database.lichess.org
-- Tal's games: Lichess masters database (https://lichess.org/analysis#explorer)
+- Tal's games: Lichess masters database (https://lichess.org/analysis#explorer) and PGN Mentor (https://www.pgnmentor.com)
 
 Piece sets, taken from https://github.com/lichess-org/lila (converted to CSS):
 - cburnett: Colin M.L. Burnett, GPLv2+
