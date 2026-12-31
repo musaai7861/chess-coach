@@ -3,6 +3,7 @@ import {Chessground} from './lib/chessground.min.js';
 import {COURSES,parseLine} from './data/openings.js';
 import {CHALLENGES} from './data/challenges.js';
 import {IDEAS} from './data/ideas.js';
+import {setup,COMBOS} from './combos.js';
 import {boot,search,drop} from './engine.js';
 import {judge,CLS,win,score,evalText,walk,uci,play as put,purpose,tactic,colorName} from './coach.js';
 const $=id=>document.getElementById(id), esc=s=>String(s).replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`), wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -23,7 +24,7 @@ let ac; const beep=(f,d=.06,v=.12,type='triangle')=>{ if(!S.set.sound) return; t
 const moveSound=san=>{ /#/.test(san)?(beep(520,.15),setTimeout(()=>beep(780,.3),120)):/\+/.test(san)?beep(620,.12):/x/.test(san)?(beep(190,.09,.25,'square')):beep(260,.05,.25); };
 // ---------- icons ----------
 const I=(d,x='')=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d.split('|').map(p=>`<path d="${p}"/>`).join('')}${x}</svg>`;
-const IC={book:I('M4 5c3-1 6-1 8 1 2-2 5-2 8-1v13c-3-1-6-1-8 1-2-2-5-2-8-1z|M12 6v13'),idea:I('M9 18h6|M10 21h4|M8 14a6 6 0 1 1 8 0c-1 1-1 2-1 4H9c0-2 0-3-1-4z'),play:I('M7 21h10|M9 21c0-5 2-6 1-10h4c-1 4 1 5 1 10|M8 11h8',`<circle cx="12" cy="6" r="3.4"/>`),look:I('M20 20l-4.5-4.5',`<circle cx="11" cy="11" r="6.5"/>`),first:I('M18 6l-7 6 7 6|M7 6v12'),prev:I('M15 5l-7 7 7 7'),next:I('M9 5l7 7-7 7'),last:I('M6 6l7 6-7 6|M17 6v12'),flip:I('M7 4v14l-3-3|M7 18l3-3|M17 20V6l-3 3|M17 6l3 3'),hint:I('M9 18h6|M10 21h4|M8 14a6 6 0 1 1 8 0c-1 1-1 2-1 4H9c0-2 0-3-1-4z'),undo:I('M8 5L4 9l4 4|M4 9h10a6 6 0 0 1 0 12h-3'),threat:I('M12 4l9 16H3z|M12 10v4|M12 17v.1'),back:I('M14 5l-7 7 7 7'),gear:I('M4 7h10|M18 7h2|M4 17h2|M10 17h10',`<circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/>`)};
+const IC={king:I('M12 2v5|M9.5 4.500h5|M12 8c-2 2-3 3-3 5 0-3-6-4-6 0 0 3 3 5 3 7h12c0-2 3-4 3-7 0-4-6-3-6 0 0-2-1-3-3-5z|M6 22h12'),book:I('M4 5c3-1 6-1 8 1 2-2 5-2 8-1v13c-3-1-6-1-8 1-2-2-5-2-8-1z|M12 6v13'),idea:I('M9 18h6|M10 21h4|M8 14a6 6 0 1 1 8 0c-1 1-1 2-1 4H9c0-2 0-3-1-4z'),play:I('M7 21h10|M9 21c0-5 2-6 1-10h4c-1 4 1 5 1 10|M8 11h8',`<circle cx="12" cy="6" r="3.4"/>`),look:I('M20 20l-4.5-4.5',`<circle cx="11" cy="11" r="6.5"/>`),first:I('M18 6l-7 6 7 6|M7 6v12'),prev:I('M15 5l-7 7 7 7'),next:I('M9 5l7 7-7 7'),last:I('M6 6l7 6-7 6|M17 6v12'),flip:I('M7 4v14l-3-3|M7 18l3-3|M17 20V6l-3 3|M17 6l3 3'),hint:I('M9 18h6|M10 21h4|M8 14a6 6 0 1 1 8 0c-1 1-1 2-1 4H9c0-2 0-3-1-4z'),undo:I('M8 5L4 9l4 4|M4 9h10a6 6 0 0 1 0 12h-3'),threat:I('M12 4l9 16H3z|M12 10v4|M12 17v.1'),back:I('M14 5l-7 7 7 7'),gear:I('M4 7h10|M18 7h2|M4 17h2|M10 17h10',`<circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/>`)};
 // ---------- game state ----------
 // nodes[0] is the start position. Each later node: {san,uci,fen,res}
 let G={nodes:[{fen:START}],at:0,side:'w',mode:'idle'}, ori='white', demo=null, token=0, pre=new Map();
@@ -293,6 +294,8 @@ function idea(l,si=0){
   };
   drawMoves(); intro();
 }
+// ---------- long mates ----------
+const mates=setup({$,esc,wait,S,save,mini,head,reset,say,acts,controls,push,pop,go,drawBoard,drawMoves,pbar,nav,beep,put,uci,turn,colorName,search,boot,showLine,endDemo,G:()=>G,demo:()=>demo,mark:(sq,ar=[])=>{ spots=sq; extra=ar; drawBoard(); }});
 // ---------- bots ----------
 const BOTS=[{e:'🐣',n:'Pip',r:'about 400',T:230,wild:.16,d:3},{e:'🦊',n:'Rusty',r:'about 800',T:120,wild:.06,d:5},{e:'🐺',n:'Greta',r:'about 1200',T:55,wild:.015,d:7},{e:'🦉',n:'Olive',r:'about 1500',elo:1500},{e:'🐉',n:'Drake',r:'about 1900',elo:1900},{e:'🤖',n:'Stockfish',r:'full power'}];
 async function botMove(fen){
@@ -358,11 +361,12 @@ function explore(){
   drawMoves(); G.onView();
 }
 // ---------- routing ----------
-const NAV=[['openings','Openings','book'],['ideas','Ideas','idea'],['play','Play','play'],['explore','Analysis','look']];
-function route(){ const h=location.hash.slice(1)||'openings', on=h.startsWith('opening')?'openings':h.startsWith('idea')?'ideas':h; $('nav').innerHTML=NAV.map(([k,t,i])=>`<a href="#${k}" class="${k===on?'on':''}" ${k===on?'aria-current="page"':''}>${IC[i]}${t}</a>`).join('');
+const NAV=[['openings','Openings','book'],['ideas','Ideas','idea'],['mates','Mates','king'],['play','Play','play'],['explore','Analysis','look']];
+function route(){ const h=location.hash.slice(1)||'openings', on=h.startsWith('opening')?'openings':h.startsWith('idea')?'ideas':h.startsWith('mate')?'mates':h; $('nav').innerHTML=NAV.map(([k,t,i])=>`<a href="#${k}" class="${k===on?'on':''}" ${k===on?'aria-current="page"':''}>${IC[i]}${t}</a>`).join('');
   $('nav').querySelectorAll('a').forEach(a=>a.onclick=e=>{ e.preventDefault(); nav(a.getAttribute('href').slice(1)); });
-  const c=COURSES.find(x=>'opening-'+x.id===h), l=IDEAS.flatMap(g=>g.lessons).find(x=>'idea-'+x.id===h); c?course(c):l?idea(l):h==='ideas'?ideas():h==='play'?playPage():h==='explore'?explore():openings(); }
+  const c=COURSES.find(x=>'opening-'+x.id===h), l=IDEAS.flatMap(g=>g.lessons).find(x=>'idea-'+x.id===h), mt=COMBOS.find(x=>'mate-'+x.id===h); c?course(c):l?idea(l):mt?mates.solve(mt):h.startsWith('mate')?mates.list():h==='ideas'?ideas():h==='play'?playPage():h==='explore'?explore():openings(); }
 addEventListener('hashchange',route);
 addEventListener('keydown',e=>{ if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return; const k=e.key; if(k==='ArrowLeft') go(G.at-1); else if(k==='ArrowRight') go(G.at+1); else if(k==='ArrowUp') go(0); else if(k==='ArrowDown') go(G.nodes.length-1); else if(k==='f') flip(); else if(k==='h') document.querySelector('#ctl [aria-label=Hint]')?.click(); else return; e.preventDefault(); });
 new ResizeObserver(()=>{ dispatchEvent(new Event('chessground.resize')); document.body.dispatchEvent(new Event('chessground.resize')); cg.redrawAll(); drawArrows(); }).observe($('boardbox'));
 route(); setTimeout(()=>boot().catch(()=>{}),600);
+

@@ -85,3 +85,4 @@ cg-board square.mk{background:rgba(235,87,70,.8)}
 .pb{margin-bottom:14px}.pb b{display:block;font-weight:800;margin-bottom:6px}.pb span{display:block;height:12px;border-radius:6px;background:var(--box);overflow:hidden}.pb i{display:block;height:100%;background:var(--green);border-radius:6px;transition:width .4s}
 .tm{display:flex;align-items:center;gap:8px;font-weight:800;margin-bottom:4px}.tm i{width:20px;height:20px;border-radius:4px;border:2px solid #8b8883}.tm i.w{background:#fff}.tm i.b{background:#111}
 .card:disabled{opacity:.55;cursor:default;background:var(--box)}#bubble small{font-size:14px;color:#66635e}#bubble a{color:#3f6f1e;font-weight:700}
+.opts{display:grid;grid-template-columns:1fr 1fr;gap:8px}.opts .btn{font-size:19px;min-height:56px}.opts .btn:disabled{opacity:.4;text-decoration:line-through;cursor:default}.said{font-size:17px;line-height:1.7}
