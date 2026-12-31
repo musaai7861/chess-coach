@@ -62,13 +62,16 @@ const marks=()=>new Map([...spots.map(s=>[s,'spot']),...cg.state.drawable.shapes
 cg.state.drawable.onChange=()=>{ requestAnimationFrame(()=>{ cg.set({highlight:{custom:marks()}}); drawArrows(); }); };
 addEventListener('mousemove',e=>{ if(e.buttons&2) requestAnimationFrame(drawArrows); });
 let extra=[], spots=[], shown='';
+// Outside a live bot game you can move any piece, either colour: when it's finished, when a wrong move is on the board, or when you've stepped back.
+const isFree=()=>G.mode!=='explore'&&!!G.mode&&G.mode!=='idle'&&(!!G.done||!!G.stuck||['learn','drill','idea'].includes(G.mode)&&!tip()&&!G.lock);
+const loose=()=>{ G.stuck=true; drawBoard(); };
 function drawBoard(){
   const d=demo, fen=d?d.fens[d.i]:node().fen, g=new Chess(fen), last=d?d.moves[d.i-1]:node().uci, t=turn(fen);
-  const can=!d&&!g.isGameOver()&&(G.mode==='explore'||(['learn','drill','idea','play'].includes(G.mode)&&tip()&&!G.lock));
-  const dests=new Map(); if(can&&(G.mode==='explore'||t===G.side)) for(const m of g.moves({verbose:true})) dests.set(m.from,[...(dests.get(m.from)||[]),m.to]);
+  const free=G.mode==='explore'||isFree(), can=!d&&!g.isGameOver()&&(free||(['learn','drill','idea','play'].includes(G.mode)&&tip()&&!G.lock));
+  const dests=new Map(); if(can&&(free||t===G.side)) for(const m of g.moves({verbose:true})) dests.set(m.from,[...(dests.get(m.from)||[]),m.to]);
   const keepS=shown===fen?cg.state.drawable.shapes:[]; shown=fen; cg.state.drawable.shapes=keepS; const custom=marks();
   cg.set({fen,orientation:ori,turnColor:t==='w'?'white':'black',check:g.inCheck(),lastMove:last?[last.slice(0,2),last.slice(2,4)]:undefined,highlight:{custom},drawable:{shapes:keepS},viewOnly:false,
-    movable:{color:can?(G.mode==='explore'?(t==='w'?'white':'black'):(G.side==='w'?'white':'black')):undefined,dests}});
+    movable:{color:can?(free?(t==='w'?'white':'black'):(G.side==='w'?'white':'black')):undefined,dests}});
   const sh=[];
   const r=!d&&node().res; if(r&&G.mode!=='idea') sh.push(badge(r.sq,r.cls));
   cg.setAutoShapes(sh); drawArrows(); drawPlayers(fen);
@@ -105,12 +108,19 @@ function go(i){
   if(demo) return endDemo(); i=Math.max(0,Math.min(G.nodes.length-1,i)); if(i===G.at) return; const fwd=i>G.at; G.at=i; extra=[]; spots=[]; if(fwd) moveSound(node().san||'');
   drawBoard(); drawMoves(); G.onView?.();
 }
-function push(u){ const g=new Chess(node().fen), m=put(g,u); G.nodes.length=G.at+1; G.nodes.push({san:m.san,uci:uci(m),fen:g.fen()}); G.at++; extra=[]; spots=[]; moveSound(m.san); drawBoard(); drawMoves(); return m; }
-function pop(n=1){ G.nodes.length=Math.max(1,G.nodes.length-n); G.at=G.nodes.length-1; extra=[]; spots=[]; drawBoard(); drawMoves(); }
+function push(u){ const g=new Chess(node().fen), m=put(g,u); G.nodes.length=G.at+1; G.nodes.push({san:m.san,uci:uci(m),fen:g.fen()}); G.at++; G.stuck=false; extra=[]; spots=[]; moveSound(m.san); drawBoard(); drawMoves(); return m; }
+function pop(n=1){ G.nodes.length=Math.max(1,G.nodes.length-n); G.at=G.nodes.length-1; G.stuck=false; extra=[]; spots=[]; drawBoard(); drawMoves(); }
 async function onDrop(a,b){
   const g=new Chess(node().fen), pr=g.moves({verbose:true}).filter(m=>m.from===a&&m.to===b); if(!pr.length) return drawBoard();
   let u=a+b; if(pr[0].promotion){ const c=pr[0].color, box=$('promo'); const pick=await new Promise(ok=>{ box.hidden=false; box.innerHTML='qnrb'.split('').map(p=>`<button data-p="${p}" class="p-${c}${p}" aria-label="${{q:'Queen',n:'Knight',r:'Rook',b:'Bishop'}[p]}"></button>`).join(''); box.onclick=e=>{ box.hidden=true; ok(e.target.dataset.p||''); }; }); if(!pick) return drawBoard(); u+=pick; }
+  if(isFree()) return G.nodes[G.at+1]?.uci===u?go(G.at+1):branch(u);
   G.onMove?.(u);
+}
+// try a move without losing your place: the screen is put aside, and comes back as it was
+function branch(u){
+  const g0=G, side0=ori, ids=['phead','bubble','body','acts','ctl'], keep=ids.map(i=>[...$(i).childNodes]), show=!!(G.done||G.mode==='learn');
+  const back=()=>{ token++; demo=null; drop(); G=g0; G.at=G.nodes.length-1; extra=[]; spots=[]; ori=side0; $('evalbar').classList.toggle('flip',ori==='black'); ids.forEach((id,k)=>$(id).replaceChildren(...keep[k])); $('coach').hidden=false; bar(node().res?.ev,turn(node().fen)); drawBoard(); drawMoves(); if(!G.done&&!G.stuck) G.onView?.(); };
+  explore({nodes:G.nodes.map(n=>({...n})),at:G.at,side:G.side,ori:side0,title:$('phead').querySelector('h1').firstChild.textContent,sub:'Trying out moves',back,label:'Back to where I was',lines:show}); G.onMove(u);
 }
 // ---------- playing a line on the board ("Show me") ----------
 async function showLine(fen,pv,done,intro){
@@ -214,7 +224,7 @@ function challenge(c,li,queue){
     else if(!r) say('Not this one. Look again.');
     else if(r.showBest||n) say(`<strong>${esc(played.san)} isn't it.</strong> There's something much stronger.`);
     else { r={...r,text:r.text.replace(/ Better was .*$/,'')}; extra=r.arrows.filter(a=>a[2]==='red'); drawBoard(); sayRes(r); }
-    const btns=()=>acts([['Try again',back,1],!fine&&!n&&r?.line&&!r.showBest&&['Show me why',()=>showLine(r.line.fen,r.line.pv,btns,'Watch what happens next.')]]); btns();
+    const btns=()=>acts([['Try again',back,1],!fine&&!n&&r?.line&&!r.showBest&&['Show me why',()=>showLine(r.line.fen,r.line.pv,btns,'Watch what happens next.')]]); btns(); const ex=extra; loose(); extra=ex; drawArrows();
   };
   controls(); paint(); say(`<div class="tm"><i class="${x.s}"></i>${me} to move</div>Watch the last moves.`);
   (async()=>{ await wait(600); if(g0!==G) return; if(!tip()){ go(G.nodes.length-1); await wait(750); if(g0!==G) return; go(G.nodes.length-1); } G.nodes.push(last); G.at=G.nodes.length-1; G.lock=false; moveSound(last.san); drawMoves(); ask(); look(last.fen).catch(()=>{}); })();
@@ -247,7 +257,7 @@ function drill(c,li,learn){
     said=''; const g=G,f=node().fen; look(f).then(l=>{ if(l&&g===G&&node().fen===f) bar(l.lines[0],turn(f)); }).catch(()=>{});
   }
   async function reply(){ G.lock=true; const my=token, g=G; await wait(550); if(g!==G||my!==token) return; go(G.nodes.length-1); const w=want(), m=new Chess(node().fen).move(w.san); push(uci(m)); said=w.text?`${m.san}. ${w.text}`:''; G.lock=false; drawBoard(); ask(); }
-  G.onView=()=>{ const i=G.at; if(tip()) return ask(); say(i?`<strong>${esc(node().san)}</strong> ${esc(mv[i-1]?.text||'')}`:'The start.'); };
+  G.onView=()=>{ const i=G.at; if(G.stuck) return; if(tip()) return ask(); say(i?`<strong>${esc(node().san)}</strong> ${esc(mv[i-1]?.text||'')}`:'The start.'); };
   G.onMove=async u=>{
     const w=want(), fen=node().fen, m=new Chess(fen).move(w.san), h=hist();
     if(u===uci(m)){ push(u); beep(700,.08); if(!learn) said=''; if(G.nodes.length-1>=mv.length) return finish(); return ask(); }
@@ -259,10 +269,10 @@ function drill(c,li,learn){
     if(!r) say(`This line plays <strong>${esc(learn?w.san:'something else')}</strong> here. Try again.`);
     else if(ok){ say(`<strong>${esc(played.san)} is playable</strong>, so it isn't a mistake. But this line uses a different idea. ${learn?`We play ${esc(w.san)}: ${esc(w.text)}`:'Try to remember it.'}`); }
     else { played.res=r; extra=r.arrows.filter(a=>learn||a[2]!=='green'); drawBoard(); drawMoves(); sayRes(learn?r:{...r,text:r.text.replace(/ Better was .*$/,'')}); }
-    showBtns();
+    showBtns(); loose(); drawMoves();
   };
   function finish(){
-    G.lock=true; const v=S.lines[id]||(S.lines[id]={}); const clean=!G.miss; beep(660,.12); setTimeout(()=>beep(880,.2),130);
+    G.lock=true; G.done=true; const v=S.lines[id]||(S.lines[id]={}); const clean=!G.miss; beep(660,.12); setTimeout(()=>beep(880,.2),130);
     if(learn) v.learn=1; else if(clean){ v.best=1; v.step=Math.min(5,(v.step||0)+1); v.due=today()+[1,1,3,7,14,30][v.step]; } else { v.step=0; v.due=today()+1; } save();
     G.onView=()=>{ if(tip()) return finMsg(); const i=G.at; say(i?`<strong>${esc(node().san)}</strong> ${esc(mv[i-1]?.text||'')}`:'The start.'); }; finMsg(); drawBoard();
   }
@@ -290,12 +300,12 @@ function idea(l,si=0){
     const again=()=>{ if(demo) endDemo(); G.lock=false; pop(1); if(G.nodes.length===1) intro(); else say('<strong>Finish it.</strong> What now?'); acts([]); };
     if(new Chess(node().fen).isCheckmate()||(r&&k>0&&['best','excellent'].includes(r.cls))) return win1(`That works too. ${s.why}`);
     if(r&&!['best','excellent','good','book'].includes(r.cls)){ r={...r,text:r.text.replace(/ Better was .*$/,'')}; extra=r.arrows.filter(a=>a[2]==='red'); drawBoard(); if(r.showBest) say(`Not this time. There is something stronger.`); else sayRes(r); } else say(`${esc(played.san)} is a decent move, but it isn't the idea we're practising. Look again.`);
-    const btns=()=>acts([['Try again',again,1],r?.line&&!['best','excellent','good','book'].includes(r.cls)&&!r.showBest&&['Show me why',()=>showLine(r.line.fen,r.line.pv,btns,'Watch what happens next.')]]); btns();
+    const btns=()=>acts([['Try again',again,1],r?.line&&!['best','excellent','good','book'].includes(r.cls)&&!r.showBest&&['Show me why',()=>showLine(r.line.fen,r.line.pv,btns,'Watch what happens next.')]]); btns(); const ex=extra; loose(); extra=ex; drawArrows();
   };
   drawMoves(); intro();
 }
 // ---------- long mates ----------
-const mates=setup({$,esc,wait,S,save,mini,head,reset,say,acts,controls,push,pop,go,drawBoard,drawMoves,pbar,nav,beep,put,uci,turn,colorName,search,boot,showLine,endDemo,G:()=>G,demo:()=>demo,explore:o=>explore(o),mark:(sq,ar=[])=>{ spots=sq; extra=ar; drawBoard(); }});
+const mates=setup({$,esc,wait,S,save,mini,head,reset,say,acts,controls,push,pop,go,drawBoard,drawMoves,pbar,nav,beep,put,uci,turn,colorName,search,boot,showLine,endDemo,G:()=>G,demo:()=>demo,explore:o=>explore(o),loose,mark:(sq,ar=[])=>{ spots=sq; extra=ar; drawBoard(); }});
 // ---------- bots ----------
 const BOTS=[{e:'🐣',n:'Pip',r:'about 400',T:230,wild:.16,d:3},{e:'🦊',n:'Rusty',r:'about 800',T:120,wild:.06,d:5},{e:'🐺',n:'Greta',r:'about 1200',T:55,wild:.015,d:7},{e:'🦉',n:'Olive',r:'about 1500',elo:1500},{e:'🐉',n:'Drake',r:'about 1900',elo:1900},{e:'🤖',n:'Stockfish',r:'full power'}];
 async function botMove(fen){
@@ -316,7 +326,7 @@ function startPlay(side,fen,c,moves=[]){
   reset({nodes:[{fen}],side,mode:'play'},true); for(const u of moves){ const g=new Chess(G.nodes.at(-1).fen), m=put(g,u); G.nodes.push({san:m.san,uci:u,fen:g.fen()}); } G.at=G.nodes.length-1;
   head('Game with '+BOTS[S.bot].n,c?.name||'',()=>nav('play')); $('body').innerHTML='<div id="moves"></div>'; controls([['undo','Take back',back],['hint','Hint',hint],['threat','What is the threat?',threat]]);
   const keep=()=>{ S.game={side,fen,bot:S.bot,moves:G.nodes.slice(1).map(n=>n.uci)}; save(); }, mine=()=>turn(G.nodes.at(-1).fen)===side; let hinted='', checking=false;
-  const over=()=>{ const g=new Chess(G.nodes.at(-1).fen); if(!g.isGameOver()&&!repeated()) return false; G.lock=true; S.game=null; save(); const w=g.isCheckmate(), me=w&&!mine(); say(`<strong>${w?(me?'Checkmate, you win!':'Checkmate. '+BOTS[S.bot].n+' wins.'):g.isStalemate()?'Stalemate: no legal moves, so it is a draw.':'The game is a draw.'}</strong> Let's look at what mattered.`); acts([['See the review',review,1],['Play again',()=>startPlay(side,fen,c,moves)]]); return true; };
+  const over=()=>{ const g=new Chess(G.nodes.at(-1).fen); if(!g.isGameOver()&&!repeated()) return false; G.lock=true; G.done=true; S.game=null; save(); const w=g.isCheckmate(), me=w&&!mine(); say(`<strong>${w?(me?'Checkmate, you win!':'Checkmate. '+BOTS[S.bot].n+' wins.'):g.isStalemate()?'Stalemate: no legal moves, so it is a draw.':'The game is a draw.'}</strong> Let's look at what mattered.`); acts([['See the review',review,1],['Play again',()=>startPlay(side,fen,c,moves)]]); return true; };
   const idle=()=>acts([['Resign and review',()=>{ S.game=null; save(); G.lock=true; review(); }]]);
   function back(){ if(demo) endDemo(); if(G.busy||G.nodes.length<2) return; G.lock=false; checking=false; token++; const n=mine()?2:1; if(G.nodes.length-n<1) return; pop(n); keep(); say('Taken back. Have another look.'); idle(); look(node().fen); }
   async function hint(){ if(!mine()||demo||G.lock) return; go(G.nodes.length-1); const f=node().fen; say('Let me look…'); let b; try{ b=(await look(f,false)).lines[0].pv[0]; }catch{ return engineFail(); } if(node().fen!==f||demo) return; const p=new Chess(f).get(b.slice(0,2)); if(hinted===f){ extra=[[b.slice(0,2),b.slice(2,4),'green']]; spots=[]; say(`Try <strong>${esc(walk(f,[b])[0].san)}</strong>: ${esc(purpose(f,b)||'it improves your position')}.`); } else { hinted=f; spots=[b.slice(0,2)]; const t=walk(f,[b])[0]; say(`${t.captured?'There is something to take. ':tactic(t)?'There is a tactic here. ':''}Look at this ${ {p:'pawn',n:'knight',b:'bishop',r:'rook',q:'queen',k:'king'}[p.type] }. Press hint again for the move.`); } drawBoard(); }
@@ -331,7 +341,7 @@ function startPlay(side,fen,c,moves=[]){
     if(bad&&S.set.stop){ G.lock=true; const b=()=>acts([['Take it back',()=>{ if(demo) endDemo(); back(); },1],...whyBtns(r,b),['Keep going',()=>{ if(demo) endDemo(); G.lock=false; extra=[]; bot(); }]]); b(); } else { await wait(bad||r.cls==='inaccuracy'?900:0); if(g===G&&my===token) bot(); }
   };
   async function review(){
-    const g=G; G.mode='review'; G.busy=false; token++; go(G.nodes.length-1); acts([]); drawBoard();
+    const g=G; G.mode='review'; G.done=false; G.busy=false; token++; go(G.nodes.length-1); acts([]); drawBoard();
     for(let i=1;i<G.nodes.length;i++){ const n=G.nodes[i]; if(n.res) continue; say(`Checking move ${i} of ${G.nodes.length-1}…`); try{ G.at=i-1; const h=hist(); G.at=G.nodes.length-1; n.res=await grade(G.nodes[i-1].fen,n.uci,h); }catch{ return engineFail(); } if(g!==G) return; drawMoves(); }
     summary(side);
   }
@@ -342,23 +352,23 @@ function summary(side){
   const mineN=G.nodes.slice(1).map((n,i)=>({n,i:i+1})).filter(({i})=>!side||turn(G.nodes[i-1].fen)===side), c={}; mineN.forEach(({n})=>c[n.res.cls]=(c[n.res.cls]||0)+1);
   const good=(c.best||0)+(c.excellent||0)+(c.good||0)+(c.book||0), bad=mineN.filter(({n})=>['mistake','blunder','miss','inaccuracy'].includes(n.res.cls)).sort((a,b)=>b.n.res.loss-a.n.res.loss).slice(0,5);
   const d=document.createElement('div'); d.innerHTML=`<div class="sum"><div><b>${good}</b><span>good moves</span></div><div><b>${c.inaccuracy||0}</b><span>inaccuracies</span></div><div><b>${(c.mistake||0)+(c.blunder||0)+(c.miss||0)}</b><span>mistake${(c.mistake||0)+(c.blunder||0)+(c.miss||0)===1?'':'s'}</span></div></div>`; $('body').prepend(d);
-  controls(); const visit=i=>{ if(demo) endDemo(); if(G.at!==i){ go(i); } else G.onView(); };
+  G.done=true; drawBoard(); controls(); const visit=i=>{ if(demo) endDemo(); if(G.at!==i){ go(i); } else G.onView(); };
   G.onView=()=>{ const r=node().res; if(!r) return say('The start.'); const ok=['best','excellent','good','book'].includes(r.cls); extra=ok?[]:r.arrows.slice(); drawBoard(); if(r.ev) bar(r.ev,turn(node().fen)); sayRes(r); const k=bad.findIndex(b=>b.i>G.at), b=()=>acts([...(ok?[]:whyBtns(r,b)),['Next mistake',()=>{ const l=bad.map(x=>x.i).sort((x,y)=>x-y); visit(l.find(x=>x>G.at)||l[0]); },1]].filter(x=>x[0]!=='Next mistake'||bad.length>1)); b(); };
   say(bad.length?`<strong>${bad.length===1?'One move':`${bad.length} moves`} cost you the most.</strong> Let's go through ${bad.length===1?'it':'them'}.`:'<strong>No real mistakes. Great game.</strong>'); acts([bad.length&&['Show my biggest mistake',()=>visit(bad[0].i),1],['New game',()=>nav('play')]]);
 }
 // ---------- free board ----------
 function explore(L){
-  L=L?.nodes?L:null; reset({mode:'explore',...(L?{nodes:L.nodes.slice(),side:L.side}:{})},true); if(L) G.at=L.at; L?head('Try other moves',L.sub,L.back):head('Analysis board','Move both sides and see what Stockfish thinks'); let run=0;
-  $('body').innerHTML=`<div class="lines" id="pv"></div><div id="moves"></div>${L?'<div class="seg" style="margin-top:12px"><button id="lb">Put the mating line back</button></div><div hidden>':'<div>'}<h2>Check one of your games</h2><p class="note">Paste the moves (PGN) of a game, or a position (FEN).</p><textarea id="pgn" rows="3" aria-label="PGN or FEN"></textarea><div class="seg" style="margin-top:8px"><button id="ld">Load it</button><button id="rs">Clear the board</button></div><p id="er" role="status"></p></div>`;
-  controls(); if(L){ $('lb').onclick=()=>explore(L); drawBoard(); }
+  L=L?.nodes?L:null; reset({mode:'explore',...(L?{nodes:L.nodes.slice(),side:L.side}:{})},true); if(L) G.at=L.at; L?head(L.title,L.sub,L.back):head('Analysis board','Move both sides and see what Stockfish thinks'); let run=0;
+  $('body').innerHTML=`<div class="lines" id="pv"${L&&!L.lines?' hidden':''}></div><div id="moves"></div><div${L?' hidden':''}><h2>Check one of your games</h2><p class="note">Paste the moves (PGN) of a game, or a position (FEN).</p><textarea id="pgn" rows="3" aria-label="PGN or FEN"></textarea><div class="seg" style="margin-top:8px"><button id="ld">Load it</button><button id="rs">Clear the board</button></div><p id="er" role="status"></p></div>`;
+  controls(); const acts2=l=>acts([...l,L&&[L.label,L.back]]); if(L){ if(L.ori&&L.ori!==ori) flip(); drawBoard(); }
   async function think(){ const me=++run, f=node().fen, g=new Chess(f), t=turn(f); if(G.mode!=='explore') return; if(g.isGameOver()){ $('pv').innerHTML=''; return say(g.isCheckmate()?'<strong>Checkmate.</strong>':'<strong>Draw.</strong>'); }
     drop(); const show=ls=>{ if(me!==run||G.mode!=='explore'||!$('pv')) return; bar(ls[0],t); $('pv').innerHTML=ls.map((l,i)=>`<button data-k="${i}"><b class="${score(l)*(t==='w'?1:-1)<0?'n':''}">${evalText(l,t)}</b><span>${walk(f,l.pv,7).map(m=>esc(m.san)).join(' ')}</span></button>`).join(''); $('pv').querySelectorAll('button').forEach(b=>b.onclick=()=>G.onMove(ls[b.dataset.k].pv[0])); };
     let r; try{ r=await search(f,{mpv:3,depth:18,ms:2500,bg:true,on:show}); }catch{ return engineFail(); } if(!r||me!==run) return; show(r.lines); if(r.lines[0]?.depth>=12) pre.set(f,Promise.resolve(r)); }
-  const mateSay=()=>{ const n=node(), m=n.mate, f=n.fen; if(!m) return false; const by=colorName(turn(f)), ms=walk(f,m.pv,20); say(`<strong>${esc(n.san)} runs into mate${m.mate===1?'':` in ${m.mate}`}.</strong> ${by} plays <strong>${esc(ms[0].san)}</strong>${ms.length>1?` and it can't be stopped.`:'.'}`); const b=()=>acts([['Show me why',()=>showLine(f,m.pv,b,'Watch what happens next.'),1],['Take it back',()=>go(G.at-1)]]); b(); return true; };
-  G.onView=()=>{ if(L&&mateSay()) return think(); const r=node().res; if(r){ sayRes(r); const ok=['best','excellent','good','book'].includes(r.cls); extra=ok?[]:r.arrows.slice(); drawBoard(); const b=()=>acts(ok?[]:whyBtns(r,b)); b(); } else { acts([]); say(L?'<strong>Move either colour.</strong> Step back with the arrows to any point, then play the move you\'re wondering about.':'Move any piece. I will tell you what I think of it.'); } think(); };
-  G.onMove=async u=>{ const g=G, f=node().fen, h=hist(); run++; if(G.at<G.nodes.length-1&&G.nodes[G.at+1].uci===u) return go(G.at+1); push(u); const n=node(); acts([]); say(`Checking ${esc(n.san)}…`); try{ if(L&&!new Chess(n.fen).isGameOver()){ const e=await search(n.fen,{depth:22,ms:1500}); if(e?.lines[0]?.mate>0) n.mate=e.lines[0]; } if(!n.mate) n.res=await grade(f,u,h); }catch{ return engineFail(); } if(g!==G) return; drawMoves(); if(node()===n) G.onView(); };
+  const mateSay=()=>{ const n=node(), m=n.mate, f=n.fen; if(!m) return false; const by=colorName(turn(f)), ms=walk(f,m.pv,20); say(`<strong>${n.holds?`${esc(n.san)} holds out longest, but it's still mate${m.mate===1?'':` in ${m.mate}`}.`:`${esc(n.san)} runs into mate${m.mate===1?'':` in ${m.mate}`}.`}</strong> ${by} plays <strong>${esc(ms[0].san)}</strong>${ms.length>1?` and it can't be stopped.`:'.'}`); const b=()=>acts2([['Show me why',()=>showLine(f,m.pv,b,'Watch what happens next.'),1],['Take it back',()=>go(G.at-1)]]); b(); return true; };
+  G.onView=()=>{ if(L&&mateSay()) return think(); const r=node().res; if(r){ sayRes(r); const ok=['best','excellent','good','book'].includes(r.cls); extra=ok?[]:r.arrows.slice(); drawBoard(); const b=()=>acts2(ok?[]:whyBtns(r,b)); b(); } else { acts2([]); say(L?'<strong>Move either colour.</strong> Step to any point with the arrows and play what you\'re wondering about.':'Move any piece. I will tell you what I think of it.'); } think(); };
+  G.onMove=async u=>{ const g=G, f=node().fen, h=hist(); run++; if(G.at<G.nodes.length-1&&G.nodes[G.at+1].uci===u) return go(G.at+1); push(u); const n=node(); acts2([]); say(`Checking ${esc(n.san)}…`); try{ if(L&&!new Chess(n.fen).isGameOver()){ const e=await search(n.fen,{depth:22,ms:1500}); if(e?.lines[0]?.mate>0) { n.mate=e.lines[0]; const b=(await look(f,false))?.lines[0]; n.holds=n.mate.mate>1&&b?.mate<0&&n.mate.mate>=-b.mate; } } if(!n.mate) n.res=await grade(f,u,h); }catch{ return engineFail(); } if(g!==G) return; drawMoves(); if(node()===n) G.onView(); };
   $('rs').onclick=()=>explore(); $('ld').onclick=()=>{ const t=$('pgn').value.trim(), er=$('er'); er.textContent=''; if(!t) return; let g; try{ g=new Chess(t); G.nodes=[{fen:g.fen()}]; }catch{ try{ g=new Chess(); g.loadPgn(t); const h=g.history({verbose:true}); if(!h.length) throw 0; G.nodes=[{fen:h[0].before},...h.map(m=>({san:m.san,uci:uci(m),fen:m.after}))]; }catch{ er.textContent="I couldn't read that. Copy the whole PGN text or a FEN and try again."; return; } }
-    G.at=0; extra=[]; drawBoard(); drawMoves(); G.onView(); if(G.nodes.length>1) acts([['Explain every move',async()=>{ const g0=G; run++; drop(); G.mode='review'; $('pv').innerHTML=''; for(let i=1;i<G.nodes.length;i++){ say(`Checking move ${i} of ${G.nodes.length-1}…`); G.at=i-1; const h=hist(); try{ G.nodes[i].res=await grade(G.nodes[i-1].fen,G.nodes[i].uci,h); }catch{ return engineFail(); } if(g0!==G) return; G.at=i; drawBoard(); drawMoves(); } summary(null); },1]]); };
+    G.at=0; extra=[]; drawBoard(); drawMoves(); G.onView(); if(G.nodes.length>1) acts([['Explain every move',async()=>{ const g0=G; run++; drop(); G.mode='review'; G.done=false; $('pv').innerHTML=''; for(let i=1;i<G.nodes.length;i++){ say(`Checking move ${i} of ${G.nodes.length-1}…`); G.at=i-1; const h=hist(); try{ G.nodes[i].res=await grade(G.nodes[i-1].fen,G.nodes[i].uci,h); }catch{ return engineFail(); } if(g0!==G) return; G.at=i; drawBoard(); drawMoves(); } summary(null); },1]]); };
   drawMoves(); G.onView();
 }
 // ---------- routing ----------
@@ -370,5 +380,6 @@ addEventListener('hashchange',route);
 addEventListener('keydown',e=>{ if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return; const k=e.key; if(k==='ArrowLeft') go(G.at-1); else if(k==='ArrowRight') go(G.at+1); else if(k==='ArrowUp') go(0); else if(k==='ArrowDown') go(G.nodes.length-1); else if(k==='f') flip(); else if(k==='h') document.querySelector('#ctl [aria-label=Hint]')?.click(); else return; e.preventDefault(); });
 new ResizeObserver(()=>{ dispatchEvent(new Event('chessground.resize')); document.body.dispatchEvent(new Event('chessground.resize')); cg.redrawAll(); drawArrows(); }).observe($('boardbox'));
 route(); setTimeout(()=>boot().catch(()=>{}),600);
+
 
 
