@@ -3,7 +3,7 @@ import {Chess} from './lib/chess.js';
 import {COMBOS} from './data/combos.js';
 export {COMBOS};
 export function setup(A){ // A: helpers from app.js
-  const {$,esc,wait,S,save,mini,head,reset,say,acts,controls,push,pop,go,drawBoard,drawMoves,pbar,nav,beep,put,uci,turn,colorName,search,boot,showLine,endDemo,G:cur,demo,mark}=A;
+  const {$,esc,wait,S,save,mini,head,reset,say,acts,controls,push,pop,go,drawBoard,drawMoves,pbar,nav,beep,put,uci,turn,colorName,search,boot,showLine,endDemo,G:cur,demo,mark,explore}=A;
   const rec=x=>(S.seq??={},S.seq[x.id]??={}), mine=x=>Math.ceil(x.line.length/2), N=['','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve'];
   const fens=x=>{ const g=new Chess(x.fen), o=[x.fen]; for(const s of x.line){ g.move(s); o.push(g.fen()); } return o; };
   const sub=x=>x.tal?`Tal against ${x.opp}, ${x.year}`:'Made for this site', goal=x=>`Checkmate in ${N[mine(x)]||mine(x)}`;
@@ -19,6 +19,8 @@ export function setup(A){ // A: helpers from app.js
     $('body').querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>nav('mate-'+b.dataset.x));
   }
 
+  // the whole line on a board where both colours move. ply: where to start in it
+  function tryMoves(x,ply=0){ const g=new Chess(x.fen), nodes=x.last?[{fen:x.last[0]},{san:x.last[2],uci:x.last[1],fen:x.fen}]:[{fen:x.fen}], b=nodes.length-1; for(const s of x.line){ const m=g.move(s); nodes.push({san:m.san,uci:uci(m),fen:g.fen()}); } explore({nodes,at:b+ply,side:turn(x.fen),sub:sub(x),back:()=>solve(x)}); }
   // from: which of your moves to start at. build: working backwards from the mate.
   function solve(x,from=0,build=false,again=false){
     const F=fens(x), total=mine(x), me=turn(x.fen), left=total-from, st=2*from;
@@ -33,7 +35,7 @@ export function setup(A){ // A: helpers from app.js
         
         :again?`<p><strong>Now solve all of it.</strong></p><p>You've seen every piece of this attack. Play it from the start, ${N[total]} moves, no hints.</p>`
         :`<p>${x.tal?"You're Tal. ":''}<strong>There's a forced checkmate here, ${N[total]} moves long.</strong></p><p>Before you touch a piece, look at every check and capture and see how far you can follow it.</p>`;
-      say(tm(me,t)); acts([['Hint',hint],!build&&["I don't get it",buildUp],hints>1&&!off&&['Show the answer',()=>{ hints=3; hint(); }]]); };
+      say(tm(me,t)); acts([['Hint',hint],!build&&["I don't get it",buildUp],!s&&!build&&S.seq?.[x.id]?.solve&&['Try other moves',()=>tryMoves(x)],hints>1&&!off&&['Show the answer',()=>{ hints=3; hint(); }]]); };
     const buildUp=()=>{ say(`<strong>No problem.</strong> We'll start at the checkmate and add one move at a time.`); acts([]); g0.lock=true; setTimeout(()=>{ if(g0===cur()) solve(x,total-1,true); },1400); };
     async function hint(){
       if(g0.done||g0.lock||demo()) return; go(g0.nodes.length-1); help=true; let u;
@@ -48,7 +50,7 @@ export function setup(A){ // A: helpers from app.js
       if(build){ const more=from>0; if(!more){ rec(x).built=1; save(); } say(`<strong>${more?'Checkmate.':'You built the whole attack.'}</strong> ${more?`Now the same attack from one move earlier.`:'Now try the whole thing again.'}`); return acts([more?['One move earlier',()=>solve(x,from-1,true),1]:['Solve it again',()=>solve(x,0,false,true),1],['Do this step again',()=>solve(x,from,true)]]); }
       const clean=!help&&!slips; if(clean){ rec(x).solve=1; save(); } const nx=nextOne(x);
       say(`<strong>${clean?'Checkmate! You solved it.':'Checkmate.'}</strong> ${esc(x.why)}${clean?'':'<br>You needed some help, so it isn\'t marked as solved yet. Build it up from the mate, then solve it again.'}${x.tal?`<br><small>${esc(x.info)} ${x.game?`<a href="https://lichess.org/import/master/${x.game}/${me==='w'?'white':'black'}" target="_blank" rel="noopener">See the whole game</a>`:''}</small>`:''}`);
-      acts(clean?[nx?['Next one',()=>nav('mate-'+nx.id),1]:['Back to the list',()=>nav('mates'),1],['Do it again',()=>solve(x)]]:[['Build it up from the mate',buildUp,1],['Solve it again',()=>solve(x,0,false,again)]]);
+      acts(clean?[nx?['Next one',()=>nav('mate-'+nx.id),1]:['Back to the list',()=>nav('mates'),1],['Try other moves',()=>tryMoves(x)],['Do it again',()=>solve(x)]]:[['Build it up from the mate',buildUp,1],['Solve it again',()=>solve(x,0,false,again)],['Try other moves',()=>tryMoves(x)]]);
     }
     g0.onView=()=>{ if(!g0.done&&!g0.lock&&cur().at===g0.nodes.length-1) ask(); };
     g0.onMove=async u=>{

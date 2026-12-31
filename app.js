@@ -114,7 +114,7 @@ async function onDrop(a,b){
 }
 // ---------- playing a line on the board ("Show me") ----------
 async function showLine(fen,pv,done,intro){
-  const ms=walk(fen,pv,6); if(!ms.length) return; const my=++token; demo={fens:[fen,...ms.map(m=>m.fen)],moves:ms.map(m=>uci(m)),i:0}; const keep=$('bubble').innerHTML; extra=[]; spots=[];
+  const all=walk(fen,pv,20), ms=/#/.test(all.at(-1)?.san)?all:all.slice(0,6); if(!ms.length) return; const my=++token; demo={fens:[fen,...ms.map(m=>m.fen)],moves:ms.map(m=>uci(m)),i:0}; const keep=$('bubble').innerHTML; extra=[]; spots=[];
   acts([['Back to the position',()=>endDemo(),1]]); demo.end=()=>{ $('bubble').innerHTML=keep; done?.(); }; drawBoard(); if(intro) say(esc(intro)); await wait(700);
   for(let i=0;i<ms.length;i++){ if(my!==token||!demo) return; demo.i=i+1; const m=ms[i], t=tactic(m); extra=t?t.sq.map(s=>[m.to,s,'yellow']):[]; moveSound(m.san); drawBoard();
     say(`<strong>${ms.slice(0,i+1).map((x,j)=>j===i?`<u>${esc(x.san)}</u>`:esc(x.san)).join(' ')}</strong><br>${colorName(m.color)}: ${esc(purpose(m.before||demo.fens[i],demo.moves[i]).replace(/\byour\b/g,'the')||'a quiet move')}.`); await wait(1700); }
@@ -295,7 +295,7 @@ function idea(l,si=0){
   drawMoves(); intro();
 }
 // ---------- long mates ----------
-const mates=setup({$,esc,wait,S,save,mini,head,reset,say,acts,controls,push,pop,go,drawBoard,drawMoves,pbar,nav,beep,put,uci,turn,colorName,search,boot,showLine,endDemo,G:()=>G,demo:()=>demo,mark:(sq,ar=[])=>{ spots=sq; extra=ar; drawBoard(); }});
+const mates=setup({$,esc,wait,S,save,mini,head,reset,say,acts,controls,push,pop,go,drawBoard,drawMoves,pbar,nav,beep,put,uci,turn,colorName,search,boot,showLine,endDemo,G:()=>G,demo:()=>demo,explore:o=>explore(o),mark:(sq,ar=[])=>{ spots=sq; extra=ar; drawBoard(); }});
 // ---------- bots ----------
 const BOTS=[{e:'🐣',n:'Pip',r:'about 400',T:230,wild:.16,d:3},{e:'🦊',n:'Rusty',r:'about 800',T:120,wild:.06,d:5},{e:'🐺',n:'Greta',r:'about 1200',T:55,wild:.015,d:7},{e:'🦉',n:'Olive',r:'about 1500',elo:1500},{e:'🐉',n:'Drake',r:'about 1900',elo:1900},{e:'🤖',n:'Stockfish',r:'full power'}];
 async function botMove(fen){
@@ -347,16 +347,17 @@ function summary(side){
   say(bad.length?`<strong>${bad.length===1?'One move':`${bad.length} moves`} cost you the most.</strong> Let's go through ${bad.length===1?'it':'them'}.`:'<strong>No real mistakes. Great game.</strong>'); acts([bad.length&&['Show my biggest mistake',()=>visit(bad[0].i),1],['New game',()=>nav('play')]]);
 }
 // ---------- free board ----------
-function explore(){
-  reset({mode:'explore'},true); head('Analysis board','Move both sides and see what Stockfish thinks'); let run=0;
-  $('body').innerHTML='<div class="lines" id="pv"></div><div id="moves"></div><h2>Check one of your games</h2><p class="note">Paste the moves (PGN) of a game, or a position (FEN).</p><textarea id="pgn" rows="3" aria-label="PGN or FEN"></textarea><div class="seg" style="margin-top:8px"><button id="ld">Load it</button><button id="rs">Clear the board</button></div><p id="er" role="status"></p>';
-  controls();
+function explore(L){
+  L=L?.nodes?L:null; reset({mode:'explore',...(L?{nodes:L.nodes.slice(),side:L.side}:{})},true); if(L) G.at=L.at; L?head('Try other moves',L.sub,L.back):head('Analysis board','Move both sides and see what Stockfish thinks'); let run=0;
+  $('body').innerHTML=`<div class="lines" id="pv"></div><div id="moves"></div>${L?'<div class="seg" style="margin-top:12px"><button id="lb">Put the mating line back</button></div><div hidden>':'<div>'}<h2>Check one of your games</h2><p class="note">Paste the moves (PGN) of a game, or a position (FEN).</p><textarea id="pgn" rows="3" aria-label="PGN or FEN"></textarea><div class="seg" style="margin-top:8px"><button id="ld">Load it</button><button id="rs">Clear the board</button></div><p id="er" role="status"></p></div>`;
+  controls(); if(L){ $('lb').onclick=()=>explore(L); drawBoard(); }
   async function think(){ const me=++run, f=node().fen, g=new Chess(f), t=turn(f); if(G.mode!=='explore') return; if(g.isGameOver()){ $('pv').innerHTML=''; return say(g.isCheckmate()?'<strong>Checkmate.</strong>':'<strong>Draw.</strong>'); }
     drop(); const show=ls=>{ if(me!==run||G.mode!=='explore'||!$('pv')) return; bar(ls[0],t); $('pv').innerHTML=ls.map((l,i)=>`<button data-k="${i}"><b class="${score(l)*(t==='w'?1:-1)<0?'n':''}">${evalText(l,t)}</b><span>${walk(f,l.pv,7).map(m=>esc(m.san)).join(' ')}</span></button>`).join(''); $('pv').querySelectorAll('button').forEach(b=>b.onclick=()=>G.onMove(ls[b.dataset.k].pv[0])); };
     let r; try{ r=await search(f,{mpv:3,depth:18,ms:2500,bg:true,on:show}); }catch{ return engineFail(); } if(!r||me!==run) return; show(r.lines); if(r.lines[0]?.depth>=12) pre.set(f,Promise.resolve(r)); }
-  G.onView=()=>{ const r=node().res; if(r){ sayRes(r); const ok=['best','excellent','good','book'].includes(r.cls); extra=ok?[]:r.arrows.slice(); drawBoard(); const b=()=>acts(ok?[]:whyBtns(r,b)); b(); } else { acts([]); say('Move any piece. I will tell you what I think of it.'); } think(); };
-  G.onMove=async u=>{ const g=G, f=node().fen, h=hist(); run++; if(G.at<G.nodes.length-1&&G.nodes[G.at+1].uci===u) return go(G.at+1); push(u); const n=node(); acts([]); say(`Checking ${esc(n.san)}…`); try{ n.res=await grade(f,u,h); }catch{ return engineFail(); } if(g!==G) return; drawMoves(); if(node()===n) G.onView(); };
-  $('rs').onclick=explore; $('ld').onclick=()=>{ const t=$('pgn').value.trim(), er=$('er'); er.textContent=''; if(!t) return; let g; try{ g=new Chess(t); G.nodes=[{fen:g.fen()}]; }catch{ try{ g=new Chess(); g.loadPgn(t); const h=g.history({verbose:true}); if(!h.length) throw 0; G.nodes=[{fen:h[0].before},...h.map(m=>({san:m.san,uci:uci(m),fen:m.after}))]; }catch{ er.textContent="I couldn't read that. Copy the whole PGN text or a FEN and try again."; return; } }
+  const mateSay=()=>{ const n=node(), m=n.mate, f=n.fen; if(!m) return false; const by=colorName(turn(f)), ms=walk(f,m.pv,20); say(`<strong>${esc(n.san)} runs into mate${m.mate===1?'':` in ${m.mate}`}.</strong> ${by} plays <strong>${esc(ms[0].san)}</strong>${ms.length>1?` and it can't be stopped.`:'.'}`); const b=()=>acts([['Show me why',()=>showLine(f,m.pv,b,'Watch what happens next.'),1],['Take it back',()=>go(G.at-1)]]); b(); return true; };
+  G.onView=()=>{ if(L&&mateSay()) return think(); const r=node().res; if(r){ sayRes(r); const ok=['best','excellent','good','book'].includes(r.cls); extra=ok?[]:r.arrows.slice(); drawBoard(); const b=()=>acts(ok?[]:whyBtns(r,b)); b(); } else { acts([]); say(L?'<strong>Move either colour.</strong> Step back with the arrows to any point, then play the move you\'re wondering about.':'Move any piece. I will tell you what I think of it.'); } think(); };
+  G.onMove=async u=>{ const g=G, f=node().fen, h=hist(); run++; if(G.at<G.nodes.length-1&&G.nodes[G.at+1].uci===u) return go(G.at+1); push(u); const n=node(); acts([]); say(`Checking ${esc(n.san)}…`); try{ if(L&&!new Chess(n.fen).isGameOver()){ const e=await search(n.fen,{depth:22,ms:1500}); if(e?.lines[0]?.mate>0) n.mate=e.lines[0]; } if(!n.mate) n.res=await grade(f,u,h); }catch{ return engineFail(); } if(g!==G) return; drawMoves(); if(node()===n) G.onView(); };
+  $('rs').onclick=()=>explore(); $('ld').onclick=()=>{ const t=$('pgn').value.trim(), er=$('er'); er.textContent=''; if(!t) return; let g; try{ g=new Chess(t); G.nodes=[{fen:g.fen()}]; }catch{ try{ g=new Chess(); g.loadPgn(t); const h=g.history({verbose:true}); if(!h.length) throw 0; G.nodes=[{fen:h[0].before},...h.map(m=>({san:m.san,uci:uci(m),fen:m.after}))]; }catch{ er.textContent="I couldn't read that. Copy the whole PGN text or a FEN and try again."; return; } }
     G.at=0; extra=[]; drawBoard(); drawMoves(); G.onView(); if(G.nodes.length>1) acts([['Explain every move',async()=>{ const g0=G; run++; drop(); G.mode='review'; $('pv').innerHTML=''; for(let i=1;i<G.nodes.length;i++){ say(`Checking move ${i} of ${G.nodes.length-1}…`); G.at=i-1; const h=hist(); try{ G.nodes[i].res=await grade(G.nodes[i-1].fen,G.nodes[i].uci,h); }catch{ return engineFail(); } if(g0!==G) return; G.at=i; drawBoard(); drawMoves(); } summary(null); },1]]); };
   drawMoves(); G.onView();
 }
@@ -369,4 +370,5 @@ addEventListener('hashchange',route);
 addEventListener('keydown',e=>{ if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return; const k=e.key; if(k==='ArrowLeft') go(G.at-1); else if(k==='ArrowRight') go(G.at+1); else if(k==='ArrowUp') go(0); else if(k==='ArrowDown') go(G.nodes.length-1); else if(k==='f') flip(); else if(k==='h') document.querySelector('#ctl [aria-label=Hint]')?.click(); else return; e.preventDefault(); });
 new ResizeObserver(()=>{ dispatchEvent(new Event('chessground.resize')); document.body.dispatchEvent(new Event('chessground.resize')); cg.redrawAll(); drawArrows(); }).observe($('boardbox'));
 route(); setTimeout(()=>boot().catch(()=>{}),600);
+
 
